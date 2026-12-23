@@ -1,0 +1,122 @@
+openapi: 3.1.0
+info:
+  title: earth-feed relay
+  version: 0.1.0
+  description: >
+    Normalised ship positions relayed from Open Waters AIS plus IMF PortWatch chokepoint counts.
+    Read-only. Every GeoJSON response carries `attribution` and `license`; keep them.
+  license:
+    name: source terms
+    url: https://openwaters.io/ais/faq/license/
+servers:
+  - url: http://127.0.0.1:8081
+paths:
+  /health:
+    get:
+      summary: Relay and upstream state
+      responses:
+        "200": { description: ok }
+  /v1/meta:
+    get:
+      summary: Attribution, license, self-enforced limits, counters
+      responses:
+        "200": { description: ok }
+  /v1/world.geojson:
+    get:
+      summary: Whole planet, vessels heard in the last 30 minutes
+      responses:
+        "200":
+          description: FeatureCollection, Point per vessel
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FeatureCollection" }
+  /v1/vessels:
+    get:
+      summary: Filtered snapshot
+      parameters:
+        - { name: bbox, in: query, schema: { type: string }, description: "minLat,minLon,maxLat,maxLon" }
+        - { name: class, in: query, schema: { type: string, enum: [A, B] } }
+        - { name: type, in: query, schema: { type: string }, description: ITU prefix, e.g. 8 for tankers }
+        - { name: maxage, in: query, schema: { type: integer, default: 1800 }, description: seconds }
+        - { name: limit, in: query, schema: { type: integer, default: 2000, maximum: 5000 } }
+      responses:
+        "200":
+          description: FeatureCollection
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FeatureCollection" }
+  /v1/stream:
+    get:
+      summary: Server-sent events, one AIS report per event
+      parameters:
+        - { name: bbox, in: query, schema: { type: string }, description: "defaults to the configured live boxes" }
+      responses:
+        "200":
+          description: text/event-stream, `event: position`
+          content:
+            text/event-stream:
+              schema: { type: string }
+  /v1/chokepoints:
+    get:
+      summary: 7d/30d transit averages for 28 chokepoints, cached 1h
+      responses:
+        "200":
+          description: list of chokepoints with avg7d, avg30d, last day
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  attribution: { type: string }
+                  chokepoints:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        avg7d: { type: [number, "null"] }
+                        avg30d: { type: [number, "null"] }
+                        tankers7d: { type: [number, "null"] }
+  /v1/tiles.json:
+    get:
+      summary: TileJSON for MapLibre, rewritten to this relay
+      responses:
+        "200": { description: TileJSON }
+  /v1/tiles/{z}/{x}/{y}:
+    get:
+      summary: Vessel vector tile, cached 25s upstream-side
+      parameters:
+        - { name: z, in: path, required: true, schema: { type: integer } }
+        - { name: x, in: path, required: true, schema: { type: integer } }
+        - { name: y, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: application/vnd.mapbox-vector-tile }
+components:
+  schemas:
+    FeatureCollection:
+      type: object
+      properties:
+        type: { const: FeatureCollection }
+        attribution: { type: array, items: { type: string } }
+        license: { type: string }
+        features:
+          type: array
+          items:
+            type: object
+            properties:
+              geometry: { type: object }
+              properties:
+                type: object
+                properties:
+                  mmsi: { type: integer }
+                  name: { type: [string, "null"] }
+                  flag: { type: [string, "null"] }
+                  type: { type: [integer, "null"] }
+                  class: { type: [string, "null"] }
+                  length: { type: [number, "null"] }
+                  sog: { type: [number, "null"] }
+                  cog: { type: [number, "null"] }
+                  destination: { type: [string, "null"] }
+                  age_s: { type: integer }
+                  source: { type: [string, "null"] }

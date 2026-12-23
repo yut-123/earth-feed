@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Earth feed: live ships worldwide</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  :root{--bg:#04070d;--land:#18222f;--coast:#33506b;--ink:#e9eff8;--dim:#7d90a6;--cargo:#5ad1ff;--tanker:#ffb454;--pass:#9d8bff;--other:#8fa3b8}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:radial-gradient(130% 110% at 50% 0%,#0a1521,#04070d 62%);color:var(--ink);font:12.5px/1.45 ui-monospace,Menlo,monospace;overflow:hidden}
+  svg{display:block;width:100%;height:100%;cursor:grab}
+  .sphere{fill:#060d16;stroke:#1d3549;stroke-width:.5}
+  .grat{fill:none;stroke:#1a2937;stroke-width:.3}
+  .land{fill:var(--land);stroke:var(--coast);stroke-width:.35}
+  .atmo{fill:none;stroke:#2e7fa8;stroke-opacity:.35;stroke-width:30}
+  .cp{fill:none;stroke:#7ef0c0;stroke-width:1;stroke-dasharray:2 3;stroke-opacity:.85}
+  #hud{position:fixed;left:18px;top:16px;max-width:min(44ch,60vw);text-shadow:0 1px 3px #04070d,0 0 14px #04070d}
+  h1{margin:0;font-size:14px;letter-spacing:.2em;text-transform:uppercase;font-weight:600}
+  .sub{color:var(--dim);font-size:10.5px;margin:3px 0 12px}
+  .stat{display:flex;gap:9px;align-items:baseline}
+  .stat b{font-size:20px;font-variant-numeric:tabular-nums}
+  .stat span{color:var(--dim);font-size:10px;letter-spacing:.1em;text-transform:uppercase}
+  #legend{position:fixed;left:18px;bottom:14px;color:var(--dim);font-size:10.5px;line-height:1.85;text-shadow:0 1px 3px #04070d}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:1px}
+  #cp{position:fixed;right:16px;top:16px;width:min(300px,42vw);font-size:10.5px;text-shadow:0 1px 3px #04070d}
+  .row{display:flex;justify-content:space-between;gap:8px;padding:2.5px 0;border-bottom:1px solid #0e1a26;color:var(--dim)}
+  .row b{color:var(--ink);font-variant-numeric:tabular-nums}
+  #tip{position:fixed;pointer-events:none;padding:4px 7px;background:#0b1622;border:1px solid #22384c;border-radius:3px;font-size:11px;display:none;white-space:pre}
+  #note{position:fixed;right:16px;bottom:14px;color:#5b6e83;font-size:10px;text-align:right;line-height:1.6}
+  #note a{color:#7ef0c0;text-decoration:none}
+  @media(max-width:640px){#cp{display:none}#hud{max-width:70vw}h1{font-size:12px}#legend{bottom:56px}#note{bottom:10px;max-width:60vw}}
+</style>
+</head>
+<body>
+<svg id="map"></svg>
+<div id="hud">
+  <h1>Earth feed</h1>
+  <div class="sub" id="stamp">loading world snapshot…</div>
+  <div class="stat"><b id="n-all">–</b><span>vessels in buffer</span></div>
+  <div class="stat"><b id="n-under">–</b><span>under way, &gt;3 kn</span></div>
+  <div class="stat"><b id="n-tank">–</b><span>tankers</span></div>
+</div>
+<div id="cp"></div>
+<div id="legend">
+  <div><span class="dot" style="background:var(--tanker)"></span>tanker</div>
+  <div><span class="dot" style="background:var(--cargo)"></span>cargo</div>
+  <div><span class="dot" style="background:var(--pass)"></span>passenger</div>
+  <div><span class="dot" style="background:var(--other)"></span>other / unknown</div>
+  <div><span class="dot" style="border:1px dashed #7ef0c0;background:none"></span>live-streamed box · drag to spin</div>
+</div>
+<div id="tip"></div>
+<div id="note">positions from <a href="https://openwaters.io/ais/">Open Waters AIS</a> · AISHub · chokepoints IMF PortWatch</div>
+
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3"></script>
+<script>
+const API = new URLSearchParams(location.search).get('api') || (location.protocol === 'file:' ? 'http://127.0.0.1:8081' : '');
+const svg = d3.select('#map');
+const W = () => innerWidth, H = () => innerHeight;
+const proj = d3.geoOrthographic().rotate([-20, -15]).clipAngle(88);
+const path = d3.geoPath(proj);
+let spin = true;
+
+function layout(){ const k = W() < 640 ? 0.72 : 0.46; proj.translate([W()/2, H()*0.5]).scale(Math.min(W(), H()) * k); svg.attr('viewBox', `0 0 ${W()} ${H()}`); }
+layout(); addEventListener('resize', () => { layout(); draw(); });
+
+const gAtmo = svg.append('g'), gSphere = svg.append('g'), gGrat = svg.append('g'),
+      gLand = svg.append('g'), gCp = svg.append('g'), gShips = svg.append('g');
+gAtmo.append('path').attr('class','atmo');
+gSphere.append('path').attr('class','sphere');
+gGrat.append('path').attr('class','grat');
+const land = gLand.append('path').attr('class','land');
+const graticule = d3.geoGraticule10();
+const boxes = [];
+d3.json('https://cdn.jsdelivr.net/npm/world-atlas@2/land-110m.json').then(t => { land.datum(topojson.feature(t, t.objects.land)); draw(); });
+
+let ships = [];
+const color = d => {
+  const t = String(d.properties.type ?? '');
+  if (/^8/.test(t)) return 'var(--tanker)';
+  if (/^7/.test(t)) return 'var(--cargo)';
+  if (/^6/.test(t)) return 'var(--pass)';
+  return 'var(--other)';
+};
+const rad = d => { const L = d.properties.length || 0; return L > 250 ? 2.6 : L > 120 ? 2.1 : 1.5; };
+
+function draw(){
+  gSphere.select('path').attr('d', path({type:'Sphere'}));
+  gAtmo.select('path').attr('d', path({type:'Sphere'}));
+  gGrat.select('path').attr('d', path(graticule));
+  land.attr('d', path);
+  gCp.selectAll('path').data(boxes).join('path').attr('class','cp').attr('d', b => path({type:'Polygon', coordinates: [[[b[1],b[0]],[b[3],b[0]],[b[3],b[2]],[b[1],b[2]],[b[1],b[0]]]]}));
+  const rot = proj.rotate();
+  const c = [-rot[0], -rot[1]];
+  const pts = ships.filter(d => d3.geoDistance(d.geometry.coordinates, c) < Math.PI/2 - 0.03);
+  gShips.selectAll('circle').data(pts, d => d.properties.mmsi)
+    .join('circle')
+    .attr('r', rad).attr('fill', color).attr('opacity', .85)
+    .attr('cx', d => proj(d.geometry.coordinates)[0]).attr('cy', d => proj(d.geometry.coordinates)[1])
+    .on('mousemove', (e, d) => {
+      const t = document.getElementById('tip');
+      const p = d.properties;
+      t.style.display = 'block';
+      t.style.left = (e.clientX + 12) + 'px'; t.style.top = (e.clientY + 12) + 'px';
+      t.textContent = `${p.name || 'unnamed'} · mmsi ${p.mmsi}\n${p.flag || '?'} · ${p.type ?? 'type ?'} · ${p.length ? p.length + ' m' : 'size ?'}\n${p.sog ?? '?'} kn · ${p.destination || 'no destination'}`;
+    })
+    .on('mouseleave', () => { document.getElementById('tip').style.display = 'none'; });
+}
+
+let drag = null;
+svg.call(d3.drag()
+  .on('start', e => { drag = { x: e.x, y: e.y, r: proj.rotate() }; spin = false; })
+  .on('drag', e => { proj.rotate([drag.r[0] + (e.x - drag.x) * 0.25, Math.max(-80, Math.min(80, drag.r[1] - (e.y - drag.y) * 0.25))]); draw(); }));
+
+function renderCp(cp){
+  const rows = (cp?.chokepoints || []).filter(c => c.avg7d != null).sort((a,b) => b.avg7d - a.avg7d).slice(0, 9);
+  if (!rows.length) return;
+  document.getElementById('cp').innerHTML = '<div class="row" style="border:0;color:#7ef0c0;text-transform:uppercase;letter-spacing:.12em">chokepoint transits / day (7d)</div>' +
+    rows.map(c => `<div class="row"><span>${c.name}</span><b>${c.avg7d}</b></div>`).join('');
+}
+
+async function load(){
+  try {
+    fetch(API + '/v1/chokepoints').then(x => x.json()).then(renderCp).catch(() => {});
+    const [r, cp, meta] = await Promise.all([
+      fetch(API + '/v1/world.geojson').then(x => x.json()),
+      Promise.resolve(null),
+      fetch(API + '/v1/meta').then(x => x.json()).catch(() => null),
+    ]);
+    ships = r.features;
+    const all = ships.length;
+    const under = ships.filter(f => (f.properties.sog || 0) > 3).length;
+    const tank = ships.filter(f => /^8/.test(String(f.properties.type ?? ''))).length;
+    document.getElementById('n-all').textContent = all.toLocaleString();
+    document.getElementById('n-under').textContent = under.toLocaleString();
+    document.getElementById('n-tank').textContent = tank.toLocaleString();
+    document.getElementById('stamp').textContent = 'world snapshot ' + new Date().toUTCString().slice(17,22) + ' UTC · buffer ' + Math.round((meta?.counts?.vessels_buffered || 0)) + ' · boxes ' + (meta?.region_boxes?.length || 0);
+    boxes.length = 0;
+    (meta?.region_boxes || []).forEach(b => boxes.push(b));
+    draw();
+  } catch (e) { document.getElementById('stamp').textContent = 'relay unreachable: ' + e.message; }
+}
+
+setInterval(load, 30000);
+setInterval(() => fetch(API + '/v1/chokepoints').then(r => r.json()).then(renderCp).catch(() => {}), 20000);
+setInterval(() => { if (!spin) return; const r = proj.rotate(); proj.rotate([r[0] - 0.12, r[1]]); draw(); }, 60);
+load();
+</script>
+</body>
+</html>
