@@ -33,8 +33,7 @@ One running copy. Every extra copy uses up the same free allowance and makes the
 I left a few test copies running earlier and they hit a rate limit. The company's server then blocked this
 network address for a few hours. If the map looks empty, that is why, not a bug. Two ways to fix it:
 
-- Open **Activity Monitor**, search `node`, select the rows, click the X to quit them, then start again with
-  `START-HERE.command`
+- Double-click `STOP.command` (it kills every leftover copy), then `START-HERE.command` again
 - Or restart the Mac
 
 ## When it is not free anymore
