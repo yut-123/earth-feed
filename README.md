@@ -15,7 +15,7 @@ Not sure what any of this means? Read `PLAIN-ENGLISH.md` first.
 Needs Node 22 or newer (global `fetch` and `WebSocket`).
 
 ```
-git clone <this repo> && cd earth-feed
+git clone https://github.com/yut-123/earth-feed && cd earth-feed
 UA='your-app/1.0 (you@example.org)' node server.mjs
 ```
 
